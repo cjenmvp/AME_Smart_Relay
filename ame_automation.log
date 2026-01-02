@@ -1,0 +1,22 @@
+2025-12-29 17:41:05,202 - INFO - Automation started.
+2025-12-29 17:41:05,248 - INFO - Processing file: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\02_251126_N01_422hq.mov
+2025-12-29 17:41:05,249 - INFO - Processing file: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\03_251126_N01_422hq.mov
+2025-12-29 17:41:05,249 - INFO - Processing file: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\04_251126_N01_422hq.mov
+2025-12-29 17:41:05,249 - INFO - Processing file: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\06_251126_N01_422hq.mov
+2025-12-29 17:41:05,249 - INFO - Processing file: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\08_251126_N01_422hq.mov
+2025-12-29 17:52:21,717 - INFO - Automation started.
+2025-12-29 17:52:21,768 - INFO - Created temp JSX script: C:\Users\vp1\AppData\Local\Temp\tmppa5e6jbb.jsx
+2025-12-29 17:52:21,768 - INFO - Executing AME command: ['C:\\Program Files\\Adobe\\Adobe Media Encoder 2025.exe', '-r', 'C:\\Users\\vp1\\AppData\\Local\\Temp\\tmppa5e6jbb.jsx']
+2025-12-29 17:52:21,769 - ERROR - Failed to add file to AME: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\02_251126_N01_422hq.mov. Error: [WinError 2] 지정된 파일을 찾을 수 없습니다
+2025-12-29 17:52:21,770 - INFO - Created temp JSX script: C:\Users\vp1\AppData\Local\Temp\tmpyjjwjqwq.jsx
+2025-12-29 17:52:21,770 - INFO - Executing AME command: ['C:\\Program Files\\Adobe\\Adobe Media Encoder 2025.exe', '-r', 'C:\\Users\\vp1\\AppData\\Local\\Temp\\tmpyjjwjqwq.jsx']
+2025-12-29 17:52:21,771 - ERROR - Failed to add file to AME: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\03_251126_N01_422hq.mov. Error: [WinError 2] 지정된 파일을 찾을 수 없습니다
+2025-12-29 17:52:21,772 - INFO - Created temp JSX script: C:\Users\vp1\AppData\Local\Temp\tmpz_p02zxm.jsx
+2025-12-29 17:52:21,772 - INFO - Executing AME command: ['C:\\Program Files\\Adobe\\Adobe Media Encoder 2025.exe', '-r', 'C:\\Users\\vp1\\AppData\\Local\\Temp\\tmpz_p02zxm.jsx']
+2025-12-29 17:52:21,772 - ERROR - Failed to add file to AME: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\04_251126_N01_422hq.mov. Error: [WinError 2] 지정된 파일을 찾을 수 없습니다
+2025-12-29 17:52:21,774 - INFO - Created temp JSX script: C:\Users\vp1\AppData\Local\Temp\tmp3qrfq6nd.jsx
+2025-12-29 17:52:21,774 - INFO - Executing AME command: ['C:\\Program Files\\Adobe\\Adobe Media Encoder 2025.exe', '-r', 'C:\\Users\\vp1\\AppData\\Local\\Temp\\tmp3qrfq6nd.jsx']
+2025-12-29 17:52:21,774 - ERROR - Failed to add file to AME: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\06_251126_N01_422hq.mov. Error: [WinError 2] 지정된 파일을 찾을 수 없습니다
+2025-12-29 17:52:21,774 - INFO - Created temp JSX script: C:\Users\vp1\AppData\Local\Temp\tmp1pm6zxs9.jsx
+2025-12-29 17:52:21,774 - INFO - Executing AME command: ['C:\\Program Files\\Adobe\\Adobe Media Encoder 2025.exe', '-r', 'C:\\Users\\vp1\\AppData\\Local\\Temp\\tmp1pm6zxs9.jsx']
+2025-12-29 17:52:21,774 - ERROR - Failed to add file to AME: Y:\1_DrivingPlate_Prores Library\251126_N01_공룡로_24p_422HQ\08_251126_N01_422hq.mov. Error: [WinError 2] 지정된 파일을 찾을 수 없습니다

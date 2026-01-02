@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyInstaller
+*.spec
+build/
+dist/
+
+# Local Config
+config_relay.json
+pipeline_config.json
+startup_trace.txt
+startup_error.txt
+
+# Temp
+*.tmp
+*.bak
