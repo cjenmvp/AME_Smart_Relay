@@ -17,3 +17,6 @@ startup_error.txt
 # Temp
 *.tmp
 *.bak
+
+# Cache
+.cache/

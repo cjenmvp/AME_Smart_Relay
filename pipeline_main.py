@@ -5,13 +5,14 @@ import threading
 import hashlib
 import requests # pip install requests
 import time
-import json # [Added] Fix NameError
+import json
+import base64 # [Added] Layout Persistence
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                                QHBoxLayout, QTreeWidget, QTreeWidgetItem, QListWidget, 
                                QListWidgetItem, QLabel, QPushButton, QSplitter, 
                                QFrame, QStatusBar, QHeaderView, QFileDialog, QGroupBox, QLineEdit,
-                               QTabWidget, QGridLayout, QMenu, QProgressBar, QTableWidget, QTableWidgetItem, QAbstractItemView, QScrollArea)
-from PySide6.QtCore import Qt, QSize, QThread, Signal, QTimer, QObject
+                               QTabWidget, QGridLayout, QMenu, QProgressBar, QTableWidget, QTableWidgetItem, QAbstractItemView, QScrollArea, QCheckBox, QInputDialog)
+from PySide6.QtCore import Qt, QSize, QThread, Signal, QTimer, QObject, QByteArray # [Added] QByteArray
 from PySide6.QtGui import QIcon, QFont, QPixmap, QColor, QImage, QAction, QPainter
 
 import pipeline_core
@@ -234,13 +235,15 @@ class DrivingPipelineApp(QMainWindow):
         self.loader.start()
         
         # Render Farm Monitor
-        self.active_nodes = ["172.16.1.191"] # Default Node
+        self.active_nodes = ["172.16.1.224"] # Default Node (Mac Studio)
         self.monitor = NodeMonitorThread(self.active_nodes)
         self.monitor.sig_update.connect(self.update_node_status)
         self.monitor.start()
 
         self.node_widgets = {} # ip -> NodeCard
         self.job_rows = {} # job_id -> row_index
+        
+        self.tag_db = {} # [Added] Tag Database
 
         self.init_ui()
 
@@ -292,20 +295,26 @@ class DrivingPipelineApp(QMainWindow):
         left_scroll.setWidget(left_widget)
         
         # AME Config Group
-        grp_ame = QGroupBox("AME Configuration")
-        grp_ame.setStyleSheet("QGroupBox { font-weight: bold; border: 1px solid #7f8c8d; margin-top: 10px; padding-top: 10px; font-size: 12px; }")
+        grp_ame = QGroupBox("1. Path Configuration (경로 설정)")
+        # [Fix] Added margin-top: 20px and padding-top to prevent title clipping
+        grp_ame.setStyleSheet("QGroupBox { font-weight: bold; border: 1px solid #7f8c8d; margin-top: 10px; padding-top: 15px; font-size: 12px; } QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 3px; }")
         ame_l = QVBoxLayout()
-        self.ipt_watch = self.create_path_input(ame_l, "Watch Folder:")
-        self.ipt_output = self.create_path_input(ame_l, "Output Folder:")
-        self.ipt_final = self.create_path_input(ame_l, "Final Destination (Reorg):") 
+        
+        # [Added] Reference Root Display
+        self.ipt_ref = self.create_path_input(ame_l, "Reference Library (기준 라이브러리):")
+        # Connect Ref input changes to Core (manual edit support)
+        self.ipt_ref.textChanged.connect(lambda txt: self.core.set_reference_root(txt) if os.path.exists(txt) else None)
+
+        self.ipt_watch = self.create_path_input(ame_l, "Watch Folder (AME 감시 폴더):")
+        self.ipt_output = self.create_path_input(ame_l, "Output Folder (AME 출력 폴더):")
         
         # [Added] Path Replacement Config
         h_rep = QHBoxLayout()
-        self.ipt_find = self.create_text_input(h_rep, "Find (File/Folder):", "422")
-        self.ipt_replace = self.create_text_input(h_rep, "Replace with:", "nclc")
+        self.ipt_find = self.create_text_input(h_rep, "Find (찾을 문자):", "422")
+        self.ipt_replace = self.create_text_input(h_rep, "Replace (바꿀 문자):", "nclc")
         ame_l.addLayout(h_rep)
         
-        btn_save = QPushButton("💾 Save Config")
+        btn_save = QPushButton("💾 Save Config (설정 저장)")
         btn_save.setStyleSheet("background-color: #7f8c8d; font-size: 11px; margin-top: 5px;")
         btn_save.clicked.connect(self.save_config)
         ame_l.addWidget(btn_save)
@@ -313,9 +322,16 @@ class DrivingPipelineApp(QMainWindow):
         left_layout.addWidget(grp_ame)
         
         # Tree Label
-        lbl_tree = QLabel("Reference Library")
+        lbl_tree = QLabel("Reference Library (기준 라이브러리)")
         lbl_tree.setStyleSheet("font-weight: bold; margin-top: 10px; font-size: 13px;")
         left_layout.addWidget(lbl_tree)
+        
+        # [Added] Search Bar
+        self.ipt_search = QLineEdit()
+        self.ipt_search.setPlaceholderText("Search Name or #Tag...")
+        self.ipt_search.setStyleSheet("background-color: #34495e; color: white; border: 1px solid #7f8c8d; padding: 4px;")
+        self.ipt_search.textChanged.connect(self.filter_tree)
+        left_layout.addWidget(self.ipt_search)
         
         # Tree Widget
         self.tree_widget = QTreeWidget()
@@ -329,11 +345,18 @@ class DrivingPipelineApp(QMainWindow):
         self.main_splitter.addWidget(left_scroll)
         
         # --- 2. Center Area (Thumbnails + Job Queue) ---
-        center_splitter = QSplitter(Qt.Vertical)
+        self.center_splitter = QSplitter(Qt.Vertical) # Make accessible for persistence
         
         # Top: Content Grid
         content_widget = QWidget()
         cont_layout = QVBoxLayout(content_widget)
+        
+        # --- [Step 1: Queue & Send] ---
+        grp_step1 = QGroupBox("Step 1: Send to Render (렌더링 전송)")
+        # [Fix] CSS for Title Clipping
+        grp_step1.setStyleSheet("QGroupBox { font-weight: bold; border: 1px solid #7f8c8d; padding: 15px; margin-top: 15px; } QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 3px; }")
+        layout_step1 = QVBoxLayout(grp_step1)
+        
         self.grid_widget = QListWidget()
         self.grid_widget.setViewMode(QListWidget.IconMode)
         self.grid_widget.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -346,23 +369,105 @@ class DrivingPipelineApp(QMainWindow):
             QListWidget::item:selected { background-color: #d35400; }
         """)
         self.grid_widget.itemDoubleClicked.connect(self.on_grid_double_click)
-        cont_layout.addWidget(self.grid_widget)
+        layout_step1.addWidget(self.grid_widget)
         
-        btn_proc = QPushButton("▶ Start Pipeline (Queue Selected)")
+        btn_proc = QPushButton("▶ Run Step 1 (렌더팜 전송 시작)")
         btn_proc.setMinimumHeight(45)
         btn_proc.setStyleSheet("background-color: #27ae60; font-weight: bold; font-size: 14px;")
         btn_proc.clicked.connect(self.run_pipeline)
-        cont_layout.addWidget(btn_proc)
+        layout_step1.addWidget(btn_proc)
         
-        center_splitter.addWidget(content_widget)
+        cont_layout.addWidget(grp_step1)
+        
+        # --- [Step 2: Relay Integration] ---
+        grp_step2 = QGroupBox("Step 2: Organize & Sync (정리 및 전송)")
+        # [Fix] CSS for Title Clipping
+        grp_step2.setStyleSheet("QGroupBox { font-weight: bold; border: 1px solid #7f8c8d; padding: 15px; margin-top: 15px; } QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 3px; }")
+        layout_step2 = QVBoxLayout(grp_step2)
+        
+        # Row 1: Director Path
+        h_dir = QHBoxLayout()
+        h_dir.addWidget(QLabel("Director Path (최종 목적지):"))
+        self.ipt_director = QLineEdit()
+        self.ipt_director.setPlaceholderText("Network Path e.g. Z:/Content")
+        self.ipt_director.setStyleSheet("background-color: #34495e; color: white; border: 1px solid #7f8c8d;") 
+        h_dir.addWidget(self.ipt_director)
+        btn_browse_dir = QPushButton("...")
+        btn_browse_dir.setFixedWidth(30)
+        btn_browse_dir.clicked.connect(lambda: self.browse_path(self.ipt_director))
+        h_dir.addWidget(btn_browse_dir)
+        layout_step2.addLayout(h_dir)
+        
+        # Row 2: Options
+        self.chk_delete_local = QCheckBox("Delete Local Output after Copy (복사 후 로컬 원본 삭제)")
+        self.chk_delete_local.setStyleSheet("margin-top: 5px;")
+        layout_step2.addWidget(self.chk_delete_local)
+        
+        # Row 3: Run Buttons
+        h_btns = QHBoxLayout()
+        
+        # System Start Button (Toggle)
+        self.btn_toggle_relay = QPushButton("▶ System Start (시스템 가동)")
+        self.btn_toggle_relay.setMinimumHeight(45)
+        self.btn_toggle_relay.setStyleSheet("background-color: #2ecc71; font-weight: bold; font-size: 14px; margin-top: 5px;")
+        self.btn_toggle_relay.clicked.connect(self.toggle_relay_system)
+        h_btns.addWidget(self.btn_toggle_relay)
+        
+        # Manual Scan Button
+        self.btn_run_relay = QPushButton("Manual Scan (수동 정리)")
+        self.btn_run_relay.setMinimumHeight(45) # Match Start button height
+        self.btn_run_relay.setStyleSheet("background-color: #3498db; font-weight: bold; font-size: 12px; margin-top: 5px;")
+        self.btn_run_relay.clicked.connect(self.run_relay_process)
+        h_btns.addWidget(self.btn_run_relay)
+
+        layout_step2.addLayout(h_btns)
+        
+        layout_step2.addLayout(h_btns)
+
+        # Row 4: SyncBack Integration
+        grp_sync = QGroupBox("3. SyncBack Settings (동기화 설정)")
+        grp_sync.setStyleSheet("border: 1px solid #7f8c8d; margin-top: 10px; padding: 10px; font-weight: bold;")
+        layout_sync = QVBoxLayout(grp_sync)
+        
+        h_sb1 = QHBoxLayout()
+        h_sb1.addWidget(QLabel("Exe Path:"))
+        self.ipt_sb_exe = QLineEdit(r"C:\Program Files\SyncBack\SyncBackPro.exe")
+        self.ipt_sb_exe.setStyleSheet("background-color: #34495e; color: white; border: 1px solid #7f8c8d;")
+        h_sb1.addWidget(self.ipt_sb_exe)
+        layout_sync.addLayout(h_sb1)
+        
+        h_sb2 = QHBoxLayout()
+        h_sb2.addWidget(QLabel("Profile:"))
+        self.ipt_sb_profile = QLineEdit()
+        self.ipt_sb_profile.setPlaceholderText("Profile Name (e.g., 'DisguiseSync')")
+        self.ipt_sb_profile.setStyleSheet("background-color: #34495e; color: white; border: 1px solid #7f8c8d;")
+        h_sb2.addWidget(self.ipt_sb_profile)
+        
+        self.btn_run_sync = QPushButton("Run SyncBack")
+        self.btn_run_sync.setStyleSheet("background-color: #8e44ad; font-weight: bold; margin-left: 5px;")
+        self.btn_run_sync.clicked.connect(self.run_manual_syncback)
+        h_sb2.addWidget(self.btn_run_sync)
+        layout_sync.addLayout(h_sb2)
+
+        self.chk_sb_auto = QCheckBox("Run SyncBack after Manual Scan (스캔 후 자동 실행)")
+        self.chk_sb_auto.setChecked(True)
+        layout_sync.addWidget(self.chk_sb_auto)
+        
+        layout_step2.addWidget(grp_sync)
+        
+        cont_layout.addWidget(grp_step2)
+        
+        self.center_splitter.addWidget(content_widget)
         
         # Bottom: Job Queue
-        self.job_panel = QGroupBox("Job Queue")
-        self.job_panel.setStyleSheet("QGroupBox { font-weight: bold; font-size: 14px; border: 1px solid #7f8c8d; margin-top: 10px; }")
+        self.job_panel = QGroupBox("Job Queue (작업 대기열)")
+        # [Fix] Added min-height AND proper margin for title
+        self.job_panel.setMinimumHeight(200) 
+        self.job_panel.setStyleSheet("QGroupBox { font-weight: bold; font-size: 14px; border: 1px solid #7f8c8d; margin-top: 15px; padding-top: 15px; } QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 3px; }")
         job_layout = QVBoxLayout(self.job_panel)
         self.job_table = QTableWidget()
         self.job_table.setColumnCount(4)
-        self.job_table.setHorizontalHeaderLabels(["Source File", "Status", "Progress", "Log Message"])
+        self.job_table.setHorizontalHeaderLabels(["SOURCE (원본)", "STATUS (상태)", "PROG", "MESSAGE (메시지)"])
         
         # [Modified] Allow User Resizing
         header = self.job_table.horizontalHeader()
@@ -372,31 +477,31 @@ class DrivingPipelineApp(QMainWindow):
         header.setSectionResizeMode(3, QHeaderView.Interactive)
         header.setStretchLastSection(True)
         
-        self.job_table.setColumnWidth(0, 300) # Give more space to Source
+        self.job_table.setColumnWidth(0, 300) 
         self.job_table.setColumnWidth(1, 100)
         self.job_table.setColumnWidth(2, 150)
         
         self.job_table.setStyleSheet("background-color: #233140; gridline-color: #34495e; selection-background-color: #2980b9;")
-        self.job_table.setSelectionBehavior(QAbstractItemView.SelectRows) # Select full row
-        self.job_table.setEditTriggers(QAbstractItemView.NoEditTriggers) # Read-only text, but selectable
+        self.job_table.setSelectionBehavior(QAbstractItemView.SelectRows) 
+        self.job_table.setEditTriggers(QAbstractItemView.NoEditTriggers) 
         
         job_layout.addWidget(self.job_table)
-        center_splitter.addWidget(self.job_panel)
-        center_splitter.setSizes([600, 300])
+        self.center_splitter.addWidget(self.job_panel)
+        self.center_splitter.setSizes([600, 300]) # Default, will be overwritten by load_config
         
-        self.main_splitter.addWidget(center_splitter)
+        self.main_splitter.addWidget(self.center_splitter)
         
         # --- 3. Right Sidebar (Render Farm) ---
         right_widget = QWidget()
         right_layout = QVBoxLayout(right_widget)
         
-        lbl_farm = QLabel("Render Farm Nodes")
+        lbl_farm = QLabel("Render Nodes (렌더팜 상태)")
         lbl_farm.setStyleSheet("font-weight: bold; font-size: 14px; margin-bottom: 5px;")
         right_layout.addWidget(lbl_farm)
         
         # Simple Add UI
         farm_tool = QHBoxLayout()
-        self.ipt_node_ip = QLineEdit("172.16.1.191")
+        self.ipt_node_ip = QLineEdit("172.16.1.224")
         self.ipt_node_ip.setPlaceholderText("IP Address")
         btn_add_node = QPushButton("+")
         btn_add_node.setFixedWidth(30)
@@ -419,7 +524,7 @@ class DrivingPipelineApp(QMainWindow):
         right_layout.addWidget(scroll)
         
         # System Log at bottom right
-        lbl_log = QLabel("System Log")
+        lbl_log = QLabel("System Log (로그)")
         lbl_log.setStyleSheet("font-weight: bold; margin-top: 10px;")
         right_layout.addWidget(lbl_log)
         self.log_list = QListWidget()
@@ -462,13 +567,13 @@ class DrivingPipelineApp(QMainWindow):
             self.log_message("[Warning] No files selected.")
             return
         
-        if not self.ipt_watch.text() or not self.ipt_output.text() or not self.ipt_final.text():
+        if not self.ipt_watch.text() or not self.ipt_output.text() or not self.ipt_director.text():
              self.log_message("[Error] Please configure ALL folder paths first.")
              return
              
         self.core.watch_folder = self.ipt_watch.text()
         self.core.output_folder = self.ipt_output.text()
-        self.core.final_dest = self.ipt_final.text()
+        self.core.final_dest = self.ipt_director.text()
         # [Added] Pass replacement configs
         self.core.find_kw = self.ipt_find.text()
         self.core.replace_kw = self.ipt_replace.text()
@@ -477,7 +582,91 @@ class DrivingPipelineApp(QMainWindow):
         count = self.queue_files_with_ui(files)
 
         self.core.start_queue()
+        self.core.start_queue()
         self.log_message(f"Queued {count} jobs.")
+
+    def run_relay_process(self):
+        """Step 3 & 4: Trigger Relay Logic"""
+        # Determine Reference Root (Config or Tree)
+        # If tree loaded, use that. Or self.core.library_root
+        ref_root = ""
+        if hasattr(self.core, 'library_root') and self.core.library_root:
+            ref_root = self.core.library_root
+        else:
+             # Fallback to config text? No config text for ref, only tree.
+             # Check tree top item
+             top = self.tree_widget.topLevelItem(0)
+             if top: ref_root = top.data(0, Qt.UserRole)
+        
+        out_root = self.ipt_output.text()
+        director_root = self.ipt_director.text()
+        del_local = self.chk_delete_local.isChecked()
+        k_find = self.ipt_find.text()
+        k_replace = self.ipt_replace.text()
+        
+        # [Added] SyncBack Params
+        sb_exe = ""
+        sb_prof = ""
+        if self.chk_sb_auto.isChecked():
+            sb_exe = self.ipt_sb_exe.text()
+            sb_prof = self.ipt_sb_profile.text()
+        
+        if not ref_root or not out_root:
+             self.log_message("[Error] Reference Root (Library) and Output Path are required.")
+             return
+             
+        self.log_message(">>> Starting Step 2: Post-Process Relay...")
+        
+        # Run in thread
+        t = threading.Thread(target=self.core.run_relay_task, args=(out_root, ref_root, director_root, del_local, k_find, k_replace, sb_exe, sb_prof))
+        t.daemon = True
+        t.start()
+    
+    def run_manual_syncback(self):
+        exe = self.ipt_sb_exe.text()
+        prof = self.ipt_sb_profile.text()
+        if not exe or not prof:
+             self.log_message("[Error] SyncBack Exe Path or Profile Name is missing.")
+             return
+        self.log_message(f">>> Manually triggering SyncBack Profile: {prof}")
+        # Run in thread to not freeze UI
+        threading.Thread(target=self.core.run_syncback, args=(exe, prof, self.log_message), daemon=True).start()
+
+    def toggle_relay_system(self):
+        # Configuration Validation
+        ref_root = ""
+        top = self.tree_widget.topLevelItem(0)
+        if top: ref_root = top.data(0, Qt.UserRole)
+        else: ref_root = self.ipt_ref.text() # Fallback
+
+        out_root = self.ipt_output.text()
+        director_root = self.ipt_director.text()
+        
+        if not ref_root or not out_root or not director_root:
+            self.log_message("[Error] 모든 경로(Ref, Output, Director)를 설정해주세요.")
+            return
+
+        # Core Config Update
+        self.core.output_folder = out_root
+        self.core.library_root = ref_root
+        self.core.final_dest = director_root
+        self.core.find_kw = self.ipt_find.text()
+        self.core.replace_kw = self.ipt_replace.text()
+        
+        if not self.core.relay_running:
+            # Start
+            self.core.start_relay_watchdog()
+            if self.core.relay_running:
+                self.btn_toggle_relay.setText("■ Stop System (시스템 중지)")
+                self.btn_toggle_relay.setStyleSheet("background-color: #e74c3c; font-weight: bold; font-size: 14px; margin-top: 5px;")
+                self.log_message(">>> 시스템 가동 시작 (Auto Relay)")
+        else:
+            # Stop
+            self.core.stop_relay_watchdog()
+            self.btn_toggle_relay.setText("▶ System Start (시스템 가동)")
+            self.btn_toggle_relay.setStyleSheet("background-color: #2ecc71; font-weight: bold; font-size: 14px; margin-top: 5px;")
+            # self.log_message(">>> 시스템 중지됨") # Core에서 이미 로그 출력함
+
 
     def update_job_row(self, job_id, status, progress, message):
         if job_id == "SYSTEM":
@@ -540,6 +729,8 @@ class DrivingPipelineApp(QMainWindow):
 
     def load_tree(self, root_path):
         self.tree_widget.clear()
+        self.load_tags() # [Added] Load tags first
+        
         root_item = QTreeWidgetItem(self.tree_widget, [root_path])
         root_item.setData(0, Qt.UserRole, root_path)
         self._populate_tree_recursive(root_path, root_item)
@@ -550,7 +741,13 @@ class DrivingPipelineApp(QMainWindow):
             for name in sorted(os.listdir(current_path)):
                 full_path = os.path.join(current_path, name)
                 if os.path.isdir(full_path) and not name.startswith('.'):
-                    item = QTreeWidgetItem(parent_item, [name])
+                    # [Modified] Append tags to name if exists
+                    tags = self.tag_db.get(full_path, [])
+                    display_text = name
+                    if tags:
+                        display_text += f"   [{', '.join(tags)}]"
+                        
+                    item = QTreeWidgetItem(parent_item, [display_text])
                     item.setData(0, Qt.UserRole, full_path)
                     self._populate_tree_recursive(full_path, item)
         except: pass
@@ -568,18 +765,101 @@ class DrivingPipelineApp(QMainWindow):
         act_queue = QAction(f"Queue ALL files in '{item.text(0)}'", self)
         act_queue.triggered.connect(lambda: self.queue_folder_recursive(item.data(0, Qt.UserRole)))
         menu.addAction(act_queue)
+        menu.addAction(act_queue)
+        
+        # [Added] Tag Edit Action
+        act_tag = QAction(f"Edit Tags (#{item.text(0)})", self)
+        act_tag.triggered.connect(lambda: self.edit_tags(item))
+        menu.addAction(act_tag)
+        
         menu.exec(self.tree_widget.viewport().mapToGlobal(position))
+
+    def edit_tags(self, item):
+        path = item.data(0, Qt.UserRole)
+        # Load current tags
+        current_tags = self.tag_db.get(path, [])
+        tag_str = ", ".join(current_tags)
+        
+        text, ok = QInputDialog.getText(self, "Edit Tags", "Enter tags (comma separated):", text=tag_str)
+        if ok:
+            new_tags = [t.strip() for t in text.split(",") if t.strip()]
+            self.tag_db[path] = new_tags
+            self.save_tags()
+            # Update Item Text or Tooltip to show tags?
+            # Append tags to text for visibility? or just keep in search index?
+            # Let's verify existing text first to avoid dupes
+            base_name = os.path.basename(path)
+            if new_tags:
+                item.setText(0, f"{base_name}   [{', '.join(new_tags)}]")
+            else:
+                item.setText(0, base_name)
+
+    def load_tags(self):
+        self.tag_db = {}
+        if hasattr(self.core, 'library_root') and self.core.library_root:
+            json_path = os.path.join(self.core.library_root, "metadata.json")
+            if os.path.exists(json_path):
+                try:
+                    with open(json_path, 'r', encoding='utf-8') as f:
+                        self.tag_db = json.load(f)
+                except: pass
+
+    def save_tags(self):
+        if hasattr(self.core, 'library_root') and self.core.library_root:
+            json_path = os.path.join(self.core.library_root, "metadata.json")
+            try:
+                with open(json_path, 'w', encoding='utf-8') as f:
+                    json.dump(self.tag_db, f, indent=4, ensure_ascii=False)
+            except: pass
+
+    def filter_tree(self, text):
+        search_key = text.lower()
+        
+        def check_item(item):
+            visible = False
+            # Check self
+            path = item.data(0, Qt.UserRole)
+            name = item.text(0).lower()
+            tags = [t.lower() for t in self.tag_db.get(path, [])]
+            
+            # Simple match: name or any tag contains search key
+            match = (search_key in name)
+            for t in tags:
+                if search_key in t:
+                    match = True
+                    break
+            
+            # Check children
+            for i in range(item.childCount()):
+                child = item.child(i)
+                child_visible = check_item(child)
+                if child_visible: visible = True
+            
+            if match or not search_key: visible = True
+            
+            item.setHidden(not visible)
+            if visible:
+                p = item.parent()
+                while p:
+                    p.setHidden(False)
+                    p = p.parent()
+            return visible
+
+        # Iterate top level
+        for i in range(self.tree_widget.topLevelItemCount()):
+            top = self.tree_widget.topLevelItem(i)
+            check_item(top)
 
     def queue_folder_recursive(self, folder_path):
         if not folder_path: return
         
-        if not self.ipt_watch.text() or not self.ipt_output.text() or not self.ipt_final.text():
+        if not self.ipt_watch.text() or not self.ipt_output.text() or not self.ipt_director.text():
              self.log_message("[Error] Please configure ALL folder paths first.")
              return
 
         self.core.watch_folder = self.ipt_watch.text()
         self.core.output_folder = self.ipt_output.text()
-        self.core.final_dest = self.ipt_final.text() 
+        self.core.final_dest = self.ipt_director.text() 
         self.core.find_kw = self.ipt_find.text()
         self.core.replace_kw = self.ipt_replace.text()
         
@@ -655,6 +935,7 @@ class DrivingPipelineApp(QMainWindow):
                     if root and os.path.exists(root):
                         self.load_tree(root)
                         self.core.set_reference_root(root)
+                        self.ipt_ref.setText(root) # [Added] Sync text input
                         
                     watch = data.get("watch_folder", "")
                     if watch: 
@@ -666,22 +947,40 @@ class DrivingPipelineApp(QMainWindow):
                         self.ipt_output.setText(output)
                         self.core.output_folder = output
                     
-                    final = data.get("final_dest", "")
-                    if final:
-                        self.ipt_final.setText(final)
-                        self.core.final_dest = final
+                    # final_dest logic removed as it duplicates director_path
+                    # final = data.get("final_dest", "")
+                    # if final:
+                    #     self.ipt_director.setText(final)
+                    #     self.core.final_dest = final
                     
                     # [Added] Load Find/Replace
                     self.ipt_find.setText(data.get("replace_find", "422"))
                     self.ipt_replace.setText(data.get("replace_with", "nclc"))
 
-                    # Load Nodes
+                    # [Added] Relay Settings
+                    self.ipt_director.setText(data.get("director_path", ""))
+                    self.chk_delete_local.setChecked(data.get("delete_local", False))
+                    
+                    # [Added] SyncBack Settings
+                    self.ipt_sb_exe.setText(data.get("syncback_exe", r"C:\Program Files\SyncBack\SyncBackPro.exe"))
+                    self.ipt_sb_profile.setText(data.get("syncback_profile", ""))
+
                     nodes = data.get("active_nodes", [])
                     for ip in nodes:
                         self.add_node_card(ip)
                         if ip not in self.active_nodes:
                             self.active_nodes.append(ip)
                     self.monitor.node_ips = self.active_nodes 
+                    
+                    # [Added] Restore Layout
+                    geom = data.get("win_geometry")
+                    if geom: self.restoreGeometry(QByteArray(base64.b64decode(geom)))
+                    
+                    sp_main = data.get("main_splitter")
+                    if sp_main: self.main_splitter.restoreState(QByteArray(base64.b64decode(sp_main)))
+                    
+                    sp_center = data.get("center_splitter")
+                    if sp_center: self.center_splitter.restoreState(QByteArray(base64.b64decode(sp_center)))
                         
             except Exception as e:
                 self.log_message(f"[Config] Error loading: {e}")
@@ -689,13 +988,25 @@ class DrivingPipelineApp(QMainWindow):
     def save_config(self):
         print("[DEBUG] Saving Config...")
         data = {
-            "library_root": "", 
+            "library_root": self.ipt_ref.text(), # [Modified] Use text input
             "watch_folder": self.ipt_watch.text(),
             "output_folder": self.ipt_output.text(),
-            "final_dest": self.ipt_final.text(),
-            "replace_find": self.ipt_find.text(), # [Added]
-            "replace_with": self.ipt_replace.text(), # [Added]
-            "active_nodes": self.active_nodes 
+            "director_path": self.ipt_director.text(),
+            "replace_with": self.ipt_replace.text(),
+            
+            # Relay Settings
+            "director_path": self.ipt_director.text(),
+            "delete_local": self.chk_delete_local.isChecked(),
+            "active_nodes": self.active_nodes,
+            
+            # [Added] SyncBack Settings
+            "syncback_exe": self.ipt_sb_exe.text(),
+            "syncback_profile": self.ipt_sb_profile.text(),
+
+            # [Added] Layout Persistence
+            "win_geometry": base64.b64encode(self.saveGeometry().data()).decode('utf-8'),
+            "main_splitter": base64.b64encode(self.main_splitter.saveState().data()).decode('utf-8'),
+            "center_splitter": base64.b64encode(self.center_splitter.saveState().data()).decode('utf-8')
         }
         
         # Get root from tree if exists

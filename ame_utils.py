@@ -93,3 +93,35 @@ def safe_move_file(src_path, dest_folder, dest_filename):
         return True, "이동 성공"
     except Exception as e:
         return False, str(e)
+
+def encode_path_to_filename(rel_path):
+    """
+    상대 경로를 안전한 파일명으로 변환합니다.
+    예: "Scene1/Shot3/test.mov" -> "Scene1___Shot3___test.mov"
+    """
+    # Windows/Unix 경로 구분자 통일
+    normalized = rel_path.replace("\\", "/")
+    # 구분자를 '___'로 치환
+    encoded = normalized.replace("/", "___")
+    return encoded
+
+def decode_filename_to_path(filename):
+    """
+    인코딩된 파일명을 상대 경로와 파일명으로 분리합니다.
+    Ref based가 아닌 파일은 (None, filename) 리턴
+    """
+    if "___" not in filename:
+        return None, filename
+    
+    # 확장자 분리
+    stem, ext = os.path.splitext(filename)
+    
+    # AME 접미사 (_1 등) 제거를 여기서 먼저 시도할수도 있으나
+    # 보통 ___ 구조가 깨지지 않았다면 바로 split 가능
+    
+    parts = stem.split("___")
+    real_filename = parts[-1] + ext
+    rel_dir = os.path.join(*parts[:-1]) if len(parts) > 1 else ""
+    
+    return rel_dir, real_filename
+
